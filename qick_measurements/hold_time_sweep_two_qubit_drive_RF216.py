@@ -562,6 +562,6 @@ def hold_time_sweep(soc,soccfg,instruments,settings):
     t2 = time.time()
     print('Elapsed time: {}'.format(t2-tstart))
 
-    data = {'saveDir': saveDir, 'filename': filename, 'full_data': full_data}
+    data = {'saveDir': saveDir, 'filename': filename, 'full_data': full_data, 'pi_time': t_first_peak}
 
     return data,prog

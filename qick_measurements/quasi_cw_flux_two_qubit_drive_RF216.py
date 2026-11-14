@@ -350,7 +350,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
 
     trans_mags   = np.zeros((sweep_steps, autoscan_set['freq_points']))
     trans_phases = np.zeros((sweep_steps, autoscan_set['freq_points']))
-
+    fitted_cav_freqs = np.zeros((sweep_steps))
     raw_trans = {}
     raw_trans['Is'] = np.zeros((sweep_steps, autoscan_set['freq_points']))
     raw_trans['Qs'] = np.zeros((sweep_steps, autoscan_set['freq_points']))   
@@ -437,7 +437,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
         config_qubit['cav_mixer_freq'] = config_qubit['cav_freq'] + autoscan_set['mixer_detuning']/1e6
 
         print('spec, cav freq: {}'.format(config_qubit['cav_freq']))
-
+        fitted_cav_freqs[vind] = config_qubit['cav_freq']
         # qubit frequency sweep
         cav_ch = exp_globals['cav_channel']
         #qub_ch = exp_globals['qub_channel'] defined eralier in the script
@@ -570,7 +570,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
         plt.savefig(os.path.join(saveDir, filename+'.png'), dpi = 150)    
     
 
-    data = {'saveDir': saveDir, 'filename': filename, 'specdata': specdata}
+    data = {'saveDir': saveDir, 'filename': filename, 'specdata': specdata, 'transdata':transdata, 'cav_freqs':fitted_cav_freqs}
 
     return data,prog
 
