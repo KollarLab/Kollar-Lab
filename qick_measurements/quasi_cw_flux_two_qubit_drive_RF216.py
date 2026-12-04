@@ -329,7 +329,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
         stop_current  = spec_set['stop_current']
         current_points = spec_set['current_points']
         sweep_steps = current_points
-        currents = np.round(np.linspace(start_current, stop_current, current_points),6)
+        currents = np.round(np.linspace(start_current, stop_current, current_points),7)
         max_current = 0.1#3.5
         if np.max(currents) > max_current:
             raise ValueError('max current too large!')
@@ -348,21 +348,21 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
 
     #fpts_trans = np.arange(0,expts_trans)*f_step_trans+f_start_trans
 
-    trans_mags   = np.zeros((voltage_points, autoscan_set['freq_points']))
-    trans_phases = np.zeros((voltage_points, autoscan_set['freq_points']))
-
+    trans_mags   = np.zeros((sweep_steps, autoscan_set['freq_points']))
+    trans_phases = np.zeros((sweep_steps, autoscan_set['freq_points']))
+    fitted_cav_freqs = np.zeros((sweep_steps))
     raw_trans = {}
-    raw_trans['Is'] = np.zeros((voltage_points, autoscan_set['freq_points']))
-    raw_trans['Qs'] = np.zeros((voltage_points, autoscan_set['freq_points']))   
+    raw_trans['Is'] = np.zeros((sweep_steps, autoscan_set['freq_points']))
+    raw_trans['Qs'] = np.zeros((sweep_steps, autoscan_set['freq_points']))   
 
 ###################
 
-    mags = np.zeros((voltage_points, spec_set['freq_points']))
-    phases = np.zeros((voltage_points, spec_set['freq_points']))
+    mags = np.zeros((sweep_steps, spec_set['freq_points']))
+    phases = np.zeros((sweep_steps, spec_set['freq_points']))
 
     raw_spec = {}
-    raw_spec['Is'] = np.zeros((voltage_points, spec_set['freq_points']))
-    raw_spec['Qs'] = np.zeros((voltage_points, spec_set['freq_points']))
+    raw_spec['Is'] = np.zeros((sweep_steps, spec_set['freq_points']))
+    raw_spec['Qs'] = np.zeros((sweep_steps, spec_set['freq_points']))
     
     t_start = time.time()
     
@@ -373,10 +373,11 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
     # Set attenuator on DAC.
     soc.rfb_set_gen_rf(cav_ch['ID'], cav_ch['Atten_1'], cav_ch['Atten_2'])
     # Set attenuator on ADC.
-    soc.rfb_set_ro_rf(ro_ch['ID'], ro_ch['Atten'])
+    if exp_globals['Readout_Card'] == 'ADC_Card':
+        soc.rfb_set_ro_rf(ro_ch['ID'], ro_ch['Atten'])
 
     # voltage sweep
-    for vind in range(len(voltages)):
+    for vind in range(sweep_steps):
         if spec_set['DC_mode'] == 'Voltage' :
             voltage = voltages[vind]
             print('Voltage: {}, final voltage: {}'.format(voltage, voltages[-1]))
@@ -400,7 +401,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
             prog = CavitySweep(soccfg,reps = exp_settings['autoscan']['reps'], final_delay = None, final_wait = 0, cfg =config_trans)
             setfilters_trans(soc, config_trans, exp_settings, exp_globals, config_trans['cav_freq'])
 
-            holder = prog.acquire(soc,rounds = exp_settings['autoscan']['rounds'], load_pulses=True, progress=False)
+            holder = prog.acquire(soc,rounds = exp_settings['autoscan']['rounds'], progress=False)#load_pulses=True
             #print(holder)
             iq = holder[0][0]
             trans_I = iq[0] 
@@ -436,7 +437,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
         config_qubit['cav_mixer_freq'] = config_qubit['cav_freq'] + autoscan_set['mixer_detuning']/1e6
 
         print('spec, cav freq: {}'.format(config_qubit['cav_freq']))
-
+        fitted_cav_freqs[vind] = config_qubit['cav_freq']
         # qubit frequency sweep
         cav_ch = exp_globals['cav_channel']
         #qub_ch = exp_globals['qub_channel'] defined eralier in the script
@@ -445,32 +446,37 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
         soc.rfb_set_gen_rf(cav_ch['ID'], cav_ch['Atten_1'], cav_ch['Atten_2'])
         soc.rfb_set_gen_rf(qub_ch['ID'], qub_ch['Atten_1'], qub_ch['Atten_2'])
         # Set attenuator on ADC.
-        soc.rfb_set_ro_rf(ro_ch['ID'], ro_ch['Atten'])
+        if exp_globals['Readout_Card'] == 'ADC_Card':
+            soc.rfb_set_ro_rf(ro_ch['ID'], ro_ch['Atten'])
         
         if exp_settings['spec']['filter'] == 'all_filter':
             soc.rfb_set_gen_filter(config_qubit['cav_channel'], fc=config_qubit['cav_freq']/1000, ftype='bandpass', bw=exp_globals['cav_channel']['BW'])
-            soc.rfb_set_ro_filter(config_qubit['ro_channel'], fc=config_qubit['cav_freq']/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
+            if exp_globals['Readout_Card'] == 'ADC_Card':
+                soc.rfb_set_ro_filter(config_qubit['ro_channel'], fc=config_qubit['cav_freq']/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
 
             center_freq = (exp_settings['spec']['freq_start']+exp_settings['spec']['freq_stop'])/2e9
             soc.rfb_set_gen_filter(config_qubit['qub_channel'], fc=center_freq, ftype='bandpass', bw=qub_ch['BW'])
 
         elif exp_settings['spec']['filter'] == 'no_ro_filter':
             soc.rfb_set_gen_filter(config_qubit['cav_channel'], fc=config_qubit['cav_freq']/1000, ftype='bandpass', bw=exp_globals['cav_channel']['BW'])
-            soc.rfb_set_ro_filter(config_qubit['ro_channel'], fc=config_qubit['cav_freq']/1000, ftype='bypass')
+            if exp_globals['Readout_Card'] == 'ADC_Card':
+                soc.rfb_set_ro_filter(config_qubit['ro_channel'], fc=config_qubit['cav_freq']/1000, ftype='bypass')
 
             center_freq = (exp_settings['spec']['freq_start']+exp_settings['spec']['freq_stop'])/2e9
             soc.rfb_set_gen_filter(config_qubit['qub_channel'], fc=center_freq, ftype='bypass')
 
         elif exp_settings['spec']['filter'] == 'no_qubit_filter':
             soc.rfb_set_gen_filter(config_qubit['cav_channel'], fc=config_qubit['cav_freq']/1000, ftype='bandpass', bw=exp_globals['cav_channel']['BW'])
-            soc.rfb_set_ro_filter(config_qubit['ro_channel'], fc=config_qubit['cav_freq']/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
+            if exp_globals['Readout_Card'] == 'ADC_Card':
+                soc.rfb_set_ro_filter(config_qubit['ro_channel'], fc=config_qubit['cav_freq']/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
 
             center_freq = (exp_settings['spec']['freq_start']+exp_settings['spec']['freq_stop'])/2e9
             soc.rfb_set_gen_filter(config_qubit['qub_channel'], fc=center_freq, ftype='bypass')
 
         elif exp_settings['spec']['filter'] == 'no_filter':
             soc.rfb_set_gen_filter(config_qubit['cav_channel'], fc=config_qubit['cav_freq']/1000, ftype='bypass')
-            soc.rfb_set_ro_filter(config_qubit['ro_channel'], fc=config_qubit['cav_freq']/1000, ftype='bypass')
+            if exp_globals['Readout_Card'] == 'ADC_Card':
+                soc.rfb_set_ro_filter(config_qubit['ro_channel'], fc=config_qubit['cav_freq']/1000, ftype='bypass')
 
             center_freq = (exp_settings['spec']['freq_start']+exp_settings['spec']['freq_stop'])/2e9
             soc.rfb_set_gen_filter(config_qubit['qub_channel'], fc=center_freq, ftype='bypass')
@@ -488,7 +494,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
         print("Projected Time: " + str(projected_time))
         
         
-        iq_list = prog.acquire(soc, rounds = exp_settings['spec']['rounds'], load_pulses=True, progress=False)
+        iq_list = prog.acquire(soc, rounds = exp_settings['spec']['rounds'], progress=False)#, load_pulses=True
         #iq_list = prog.acquire(soc, reps = exp_settings['reps'], load_pulses=True, progress=False)
         
         iq = iq_list[0][0]
@@ -511,7 +517,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
             
         if vind == 0:
             t_stop = time.time()
-            estimate_time(t_start, t_stop, len(voltages))
+            estimate_time(t_start, t_stop, sweep_steps)
     
         transdata = {}
         transdata['xaxis'] = fpts_trans
@@ -550,11 +556,6 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
             mat[ind,:]  = mat[ind,:] - np.mean(mat[ind,:])
         specplotdata['phases'] = mat
         
-        plots.autoscan_plot(transdata, specplotdata, singledata, voltages[0:vind+1], filename, trans_labels, spec_labels, identifier, fig_num = 1)
-        userfuncs.SaveFull(saveDir, filename, ['transdata', 'raw_trans', 'specdata', 'raw_spec', 'singledata', 'voltages', 
-                                       'filename', 'trans_labels', 'spec_labels'], 
-                                       locals(), expsettings=settings, instruments=instruments)
-        
         if spec_set['DC_mode'] == 'Voltage' :
             plots.autoscan_plot(transdata, specplotdata, singledata, voltages[0:vind+1], filename, trans_labels, spec_labels, identifier, fig_num = 1)
             userfuncs.SaveFull(saveDir, filename, ['transdata', 'raw_trans', 'specdata', 'raw_spec', 'singledata', 'voltages', 
@@ -569,7 +570,7 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
         plt.savefig(os.path.join(saveDir, filename+'.png'), dpi = 150)    
     
 
-    data = {'saveDir': saveDir, 'filename': filename, 'specdata': specdata}
+    data = {'saveDir': saveDir, 'filename': filename, 'specdata': specdata, 'transdata':transdata, 'cav_freqs':fitted_cav_freqs}
 
     return data,prog
 
@@ -577,15 +578,18 @@ def quasi_cw_flux(soc,soccfg,instruments,settings):
 def setfilters_trans(soc, config, exp_settings, exp_globals, board_freq):
     if exp_settings['spec']['filter'] == 'all_filter':
         soc.rfb_set_gen_filter(config['cav_channel'], fc=board_freq/1000, ftype='bandpass', bw=exp_globals['cav_channel']['BW'])
-        soc.rfb_set_ro_filter(config['ro_channel'], fc=board_freq/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
+        if exp_globals['Readout_Card'] == 'ADC_Card':
+            soc.rfb_set_ro_filter(config['ro_channel'], fc=board_freq/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
 
     elif exp_settings['spec']['filter'] == 'cav_filter':
         soc.rfb_set_gen_filter(config['cav_channel'], fc=board_freq/1000, ftype='bandpass', bw=exp_globals['cav_channel']['BW'])
-        soc.rfb_set_ro_filter(config['ro_channel'], fc=board_freq/1000, ftype='bypass')
+        if exp_globals['Readout_Card'] == 'ADC_Card':
+            soc.rfb_set_ro_filter(config['ro_channel'], fc=board_freq/1000, ftype='bypass')
 
     elif exp_settings['spec']['filter'] == 'ro_filter':
         soc.rfb_set_gen_filter(config['cav_channel'], fc=board_freq/1000, ftype='bypass')
-        soc.rfb_set_ro_filter(config['ro_channel'], fc=board_freq/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
+        if exp_globals['Readout_Card'] == 'ADC_Card':
+            soc.rfb_set_ro_filter(config['ro_channel'], fc=board_freq/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
 
     elif exp_settings['spec']['filter'] == 'no_filter':
         soc.rfb_set_gen_filter(config['cav_channel'], fc=board_freq/1000, ftype='bypass')
