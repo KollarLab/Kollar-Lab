@@ -90,6 +90,90 @@ def modulating_Q(amp_list, phase_list, modulation_freq, time):
      
     return Q
 
+def modulating_5tone_I(amp_list, phase_list, modulation_freq, time):
+
+    if len(amp_list) != 5 or len(phase_list) != 5:
+        raise ValueError('Five-tone amp_list and phase_list must each have five entries ordered as [lsb2, lsb1, carrier, usb1, usb2].')
+
+    lsb2_amp, lsb1_amp, carrier_amp, usb1_amp, usb2_amp = np.asarray(amp_list)
+    lsb2_phase, lsb1_phase, carrier_phase, usb1_phase, usb2_phase = np.asarray(phase_list)*np.pi
+
+    sample_rate = 2.4e9
+    total_time = np.linspace(0, time, int(time*sample_rate))
+    theta = 2*np.pi*modulation_freq*total_time
+
+    I = (lsb2_amp*np.cos(2*theta-lsb2_phase)
+         + lsb1_amp*np.cos(theta-lsb1_phase)
+         + carrier_amp*np.cos(carrier_phase)
+         + usb1_amp*np.cos(theta+usb1_phase)
+         + usb2_amp*np.cos(2*theta+usb2_phase))
+    return I
+
+def modulating_5tone_Q(amp_list, phase_list, modulation_freq, time):
+
+    if len(amp_list) != 5 or len(phase_list) != 5:
+        raise ValueError('Five-tone amp_list and phase_list must each have five entries ordered as [lsb2, lsb1, carrier, usb1, usb2].')
+
+    lsb2_amp, lsb1_amp, carrier_amp, usb1_amp, usb2_amp = np.asarray(amp_list)
+    lsb2_phase, lsb1_phase, carrier_phase, usb1_phase, usb2_phase = np.asarray(phase_list)*np.pi
+
+    sample_rate = 2.4e9
+    total_time = np.linspace(0, time, int(time*sample_rate))
+    theta = 2*np.pi*modulation_freq*total_time
+
+    Q = (-lsb2_amp*np.sin(2*theta-lsb2_phase)
+         - lsb1_amp*np.sin(theta-lsb1_phase)
+         + carrier_amp*np.sin(carrier_phase)
+         + usb1_amp*np.sin(theta+usb1_phase)
+         + usb2_amp*np.sin(2*theta+usb2_phase))
+    return Q
+
+def modulating_6tone_I(amp_list, phase_list, modulation_freq,
+                       carrier_iq_offset, anchor_iq_frequency, time,
+                       sample_rate=2.4e9):
+    '''Build I for five moving comb tones and one fixed physical anchor.
+
+    The list order is [lsb2, lsb1, carrier, usb1, usb2, anchor].  The first
+    five IQ frequencies are carrier_iq_offset+n*modulation_freq for
+    n=(-2,-1,0,+1,+2).  ``anchor_iq_frequency`` is recalculated by the
+    acquisition at every carrier-frequency point so the anchor RF frequency
+    remains fixed while the comb moves.
+    '''
+    if len(amp_list) != 6 or len(phase_list) != 6:
+        raise ValueError('Six-tone amp_list and phase_list must be ordered as [lsb2, lsb1, carrier, usb1, usb2, anchor].')
+
+    samples = int(np.round(time*sample_rate))
+    time_axis = np.arange(samples)/sample_rate
+    comb_indices = np.array([-2, -1, 0, 1, 2], dtype=float)
+    frequencies = np.concatenate((
+        carrier_iq_offset+comb_indices*modulation_freq,
+        [anchor_iq_frequency]))
+    amplitudes = np.asarray(amp_list, dtype=float)
+    phases = np.asarray(phase_list, dtype=float)*np.pi
+    arguments = (2*np.pi*frequencies[:, None]*time_axis[None, :]
+                 + phases[:, None])
+    return np.sum(amplitudes[:, None]*np.cos(arguments), axis=0)
+
+def modulating_6tone_Q(amp_list, phase_list, modulation_freq,
+                       carrier_iq_offset, anchor_iq_frequency, time,
+                       sample_rate=2.4e9):
+    '''Build Q for five moving comb tones and one fixed physical anchor.'''
+    if len(amp_list) != 6 or len(phase_list) != 6:
+        raise ValueError('Six-tone amp_list and phase_list must be ordered as [lsb2, lsb1, carrier, usb1, usb2, anchor].')
+
+    samples = int(np.round(time*sample_rate))
+    time_axis = np.arange(samples)/sample_rate
+    comb_indices = np.array([-2, -1, 0, 1, 2], dtype=float)
+    frequencies = np.concatenate((
+        carrier_iq_offset+comb_indices*modulation_freq,
+        [anchor_iq_frequency]))
+    amplitudes = np.asarray(amp_list, dtype=float)
+    phases = np.asarray(phase_list, dtype=float)*np.pi
+    arguments = (2*np.pi*frequencies[:, None]*time_axis[None, :]
+                 + phases[:, None])
+    return np.sum(amplitudes[:, None]*np.sin(arguments), axis=0)
+
+
 def DPA_I(sample_rate, amp_list, freq_list, phase_list, pump_win, cav_win):
     # sample_rate=2.4e9
     sidebandM_amp, carrier_amp, sidebandP_amp = amp_list
@@ -206,7 +290,46 @@ class AnalogChannel():
             pulse = DPA_Q(self.sample_rate, amp_list, freq_list, phase_list, pump_win, cav_win)
             pos_index = int(position*self.sample_rate)
             self.wave_array[pos_index:pos_index+len(pulse)] = pulse
-        
+        if type=='five_tone_I':
+            amp_list = keyargs['amp_list']
+            phase_list = keyargs['phase_list']
+            mod_freq = keyargs['mod_freq']
+            time = keyargs['time']
+            pulse = modulating_5tone_I(amp_list, phase_list, mod_freq, time)
+            pos_index = int(position*self.sample_rate)
+            self.wave_array[pos_index:pos_index+len(pulse)] = pulse
+        if type=='five_tone_Q':
+            amp_list = keyargs['amp_list']
+            phase_list = keyargs['phase_list']
+            mod_freq = keyargs['mod_freq']
+            time = keyargs['time']
+            pulse = modulating_5tone_Q(amp_list, phase_list, mod_freq, time)
+            pos_index = int(position*self.sample_rate)
+            self.wave_array[pos_index:pos_index+len(pulse)] = pulse
+        if type=='six_tone_I':
+            amp_list = keyargs['amp_list']
+            phase_list = keyargs['phase_list']
+            mod_freq = keyargs['mod_freq']
+            carrier_iq_offset = keyargs['carrier_iq_offset']
+            anchor_iq_frequency = keyargs['anchor_iq_frequency']
+            time = keyargs['time']
+            pulse = modulating_6tone_I(
+                amp_list, phase_list, mod_freq, carrier_iq_offset,
+                anchor_iq_frequency, time, self.sample_rate)
+            pos_index = int(position*self.sample_rate)
+            self.wave_array[pos_index:pos_index+len(pulse)] = pulse
+        if type=='six_tone_Q':
+            amp_list = keyargs['amp_list']
+            phase_list = keyargs['phase_list']
+            mod_freq = keyargs['mod_freq']
+            carrier_iq_offset = keyargs['carrier_iq_offset']
+            anchor_iq_frequency = keyargs['anchor_iq_frequency']
+            time = keyargs['time']
+            pulse = modulating_6tone_Q(
+                amp_list, phase_list, mod_freq, carrier_iq_offset,
+                anchor_iq_frequency, time, self.sample_rate)
+            pos_index = int(position*self.sample_rate)
+            self.wave_array[pos_index:pos_index+len(pulse)] = pulse
             
             
     def reset(self):

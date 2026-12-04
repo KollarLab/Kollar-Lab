@@ -24,9 +24,9 @@ def get_default_settings():
     #Sweep parameter
 #    settings['CAV_Attenuation'] = 30
 
-    settings['start_current']  = 0.4
-    settings['stop_current']   = 0.9
-    settings['current_points'] = 15
+    settings['start_DC_bias']  = 0.4
+    settings['stop_DC_bias']   = 0.9
+    settings['DC_bias_points'] = 15
 
     settings['start_power'] = -50
     settings['stop_power'] = -48
@@ -49,7 +49,7 @@ def get_default_settings():
 def vna_trans_flux_scan(instruments, settings):
     ##Instruments used
     vna = instruments['VNA']
-    YOKO = instruments['DCsupply']
+    DCS = instruments['DCsupply']
 
 #   vna.reset() #####!!! warning put me back
     vna.reset()
@@ -68,16 +68,23 @@ def vna_trans_flux_scan(instruments, settings):
 
     CAV_Attenuation = exp_globals['CAV_Attenuation']
     
-    #set current sweep
-    start_current  = exp_settings['start_current']
-    stop_current   = exp_settings['stop_current']
-    current_points = exp_settings['current_points']
-    currents = np.round(np.linspace(start_current, stop_current, current_points),6)
-    max_current = 1e-3
-    if np.max(currents) > max_current:
-        raise ValueError('max current too! large')
-    else:
-        pass
+    #set DC_bias sweep
+    start_DC_bias  = exp_settings['start_DC_bias']
+    stop_DC_bias   = exp_settings['stop_DC_bias']
+    DC_bias_points = exp_settings['DC_bias_points']
+    DC_biass = [0]
+    DCS_enabled = (
+        start_DC_bias is not None and
+        stop_DC_bias is not None and
+        DC_bias_points is not None
+    )
+    if DCS_enabled:
+        DC_biass = np.round(np.linspace(start_DC_bias, stop_DC_bias, DC_bias_points),6)
+        max_DC_bias = 1
+        if np.max(DC_biass) > max_DC_bias:
+            raise ValueError('max DC_bias too! large')
+        else:
+            pass
     
     #optional power sweep
     start_power  = exp_settings['start_power'] + CAV_Attenuation
@@ -88,11 +95,12 @@ def vna_trans_flux_scan(instruments, settings):
     if len(exp_settings['avg_times']) != len(powers):
         raise ValueError('incorrect number of averaging times specified')
     
-    mags   = np.zeros((current_points, exp_settings['freq_points']))
-    phases = np.zeros((current_points, exp_settings['freq_points']))
+    mags   = np.zeros((DC_bias_points, exp_settings['freq_points']))
+    phases = np.zeros((DC_bias_points, exp_settings['freq_points']))
 
-    YOKO.current_ramp(0)
-    YOKO.Output = 'On'
+    if DCS_enabled:
+        DCS.current_ramp(0)
+        DCS.Output = 'On'
     
     
     tstart = time.time()
@@ -108,11 +116,12 @@ def vna_trans_flux_scan(instruments, settings):
         
         print('Power: {}'.format(exp_settings['RFpower'] - CAV_Attenuation))
         
-        for vind in range(len(currents)):
-            current = currents[vind]
-            print('current: {}, final current: {}'.format(current, currents[-1]))
-            
-            YOKO.current_ramp(current)
+        for vind in range(len(DC_biass)):
+            DC_bias = DC_biass[vind]
+            print('DC_bias: {}, final DC_bias: {}'.format(DC_bias, DC_biass[-1]))
+
+            if DCS_enabled:
+                DCS.current_ramp(DC_bias)
             time.sleep(0.1)
             t0 = time.time()
             
@@ -128,7 +137,7 @@ def vna_trans_flux_scan(instruments, settings):
             if vind==0 and pind == 0:
                 tstop=time.time()
                 mean_avg_time = np.mean(exp_settings['avg_times'])/exp_settings['avg_times'][0]
-                estimate_time(tstart, tstop, len(powers)*len(currents)*mean_avg_time)
+                estimate_time(tstart, tstop, len(powers)*len(DC_biass)*mean_avg_time)
                 
             freqs = data['xaxis']   
 
@@ -140,21 +149,22 @@ def vna_trans_flux_scan(instruments, settings):
             single_data = data
             single_data['xaxis'] = freqs/1e9
     
-            labels = ['Freq (GHz)', 'current (Amp)']
-            yaxis  = currents[0:vind+1]
+            labels = ['Freq (GHz)', 'DC_bias (Amp)']
+            yaxis  = DC_biass[0:vind+1]
             plots.simplescan_plot(full_data, single_data, yaxis, filename, labels, identifier=identifier, fig_num=2)
             
-            userfuncs.SaveFull(saveDir, filename, ['full_data', 'single_data', 'powers', 'currents', 'filename', 'labels'], 
+            userfuncs.SaveFull(saveDir, filename, ['full_data', 'single_data', 'powers', 'DC_biass', 'filename', 'labels'], 
                                 locals(), expsettings=settings, instruments=instruments)
             plt.savefig(os.path.join(saveDir, filename+'.png'), dpi = 150)
             
     t2 = time.time()
     print('Elapsed time: {}'.format(t2-tstart))
     
-    #return to zero current
-    YOKO.current_ramp(0)
-    YOKO.Output = 'Off'
+    #return to zero DC_bias
+    if DCS_enabled:
+        DCS.current_ramp(0)
+        DCS.Output = 'Off'
 
-    data = {'saveDir': saveDir, 'filename': filename, 'full_data': full_data, 'powers': powers, 'currents': currents}
+    data = {'saveDir': saveDir, 'filename': filename, 'full_data': full_data, 'powers': powers, 'DC_bias': DC_biass}
 
     return data

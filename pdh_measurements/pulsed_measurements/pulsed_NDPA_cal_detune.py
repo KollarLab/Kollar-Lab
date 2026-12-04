@@ -18,9 +18,9 @@ def get_default_settings():
     settings['meas_type'] = 'pulsed_NDPA_cal_detune'
 
     # vbias parameters
-    settings['start_voltage']    = 0.4
-    settings['stop_voltage']     = 0.9
-    settings['voltage_points']   = 15
+    settings['start_JPA_bias']    = 0.4
+    settings['stop_JPA_bias']     = 0.9
+    settings['JPA_bias_points']   = 15
 
     # pump parameters
     settings['total_pump_power'] = -30
@@ -66,11 +66,16 @@ def pulsed_NDPA_cal_detune(instruments, settings):
     # Data saving and naming
     stamp    = userfuncs.timestamp()
     saveDir  = userfuncs.saveDir(settings)
-    filename_template = exp_settings['scanname'] + '_{}V_detune{}MHz_' + stamp
+    filename_template = exp_settings['scanname'] + '_{}mA_detune{}MHz_' + stamp
 
     # vbias settings
-    voltage_points = exp_settings['voltage_points']
-    voltages = np.round(np.linspace(exp_settings['start_voltage'],exp_settings['stop_voltage'],voltage_points),3)
+    JPA_bias_points = exp_settings['JPA_bias_points']
+    pumpbias_enabled = (
+        JPA_bias_points is not None
+    )
+    JPA_biass = [0]
+    if pumpbias_enabled:
+        JPA_biass = np.round(np.linspace(exp_settings['start_JPA_bias'],exp_settings['stop_JPA_bias'],JPA_bias_points),6)
     
     # Cavity settings
     cav_freq_points = exp_settings['cav_freq_points']
@@ -95,9 +100,10 @@ def pulsed_NDPA_cal_detune(instruments, settings):
     for i in range(pump_power_points):
         pump_amp_list[i] = get_amp_comps([-150, pump_powers[i], -150], total_pump_power)
 
-    # voltage bias settings
-    pumpbias.voltage_ramp(0)
-    pumpbias.Output = 'On'
+    # JPA_bias settings
+    if pumpbias_enabled:
+        pumpbias.current_ramp(0)
+        pumpbias.Output = 'On'
     
     # Generator settings
     cavitygen.Freq   = cav_freqs[0]
@@ -142,13 +148,14 @@ def pulsed_NDPA_cal_detune(instruments, settings):
     # 3. for loop cav/pump freq
     ###################################################
     tstart = time.time()
-    for vind in range(voltage_points):
-        current_voltage = voltages[vind]
-        pumpbias.voltage_ramp(voltages[vind])
-        print(f'Current voltage: {current_voltage}.')
+    for vind in range(JPA_bias_points):
+        current_JPA_bias = JPA_biass[vind]
+        if pumpbias_enabled:
+            pumpbias.current_ramp(JPA_biass[vind])
+        print(f'Current JPA_bias: {current_JPA_bias}.')
 
         first_it = True
-        filename = filename_template.format(voltages[vind], exp_settings['detuning']/1e6)
+        filename = filename_template.format(JPA_biass[vind]*1e3, exp_settings['detuning']/1e6)
 
         I_full = np.zeros((pump_power_points, cav_freq_points))
         Q_full = np.zeros((pump_power_points, cav_freq_points))
@@ -401,7 +408,7 @@ def pulsed_NDPA_cal_detune(instruments, settings):
 
             single_data = {}
             single_data['xaxis'] = cav_freqs/1e9
-            single_data['mag'] = powerdat_full[pind, :]
+            single_data['mag'] = diff_full[pind, :]
             single_data['phase'] = phasedat_full[pind, :]
 
             yaxis = full_data['yaxis']
@@ -409,7 +416,7 @@ def pulsed_NDPA_cal_detune(instruments, settings):
             simplescan_plot(full_data, single_data, yaxis, filename, labels, identifier='', fig_num=1, vmin=-5, vmax=15)
             plt.savefig(os.path.join(saveDir, filename+'.png'), dpi = 150)
         
-        userfuncs.SaveFull(saveDir, filename, ['full_data', 'full_data_off', 'voltages', 'current_voltage'], 
+        userfuncs.SaveFull(saveDir, filename, ['full_data', 'full_data_off', 'JPA_biass', 'current_JPA_bias'], 
                             locals(), expsettings=settings, instruments=instruments, saveHWsettings=True)
 
 

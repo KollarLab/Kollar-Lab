@@ -682,7 +682,6 @@ def read_and_process(card, settings, plot, IQstorage = True):
 def read_and_process_JPA(card, settings, plot, IQstorage = True):
     '''
     Same read_and_process function, but for JPA.
-    Without knowing the exact reason, original read_and_process function is giving 1/10 voltages when using np.mean
     '''
     card.ArmAndWait()
     raw_data = card.ReadAllData()
@@ -1390,6 +1389,215 @@ def extract_data_heterodyne_TripleDDC(raw_data, xaxis, settings):
     
     return filtered_carr, filtered_usb, filtered_lsb
 
+def extract_data_heterodyne_5toneDDC(raw_data, xaxis, settings):
+    '''
+    Digitally down-convert the five components n = (-2, -1, 0, +1, +2).
+
+    The fixed return order is lsb2, lsb1, carrier, usb1, usb2.  The digital
+    LO arrays are made in ``pulsed_5tones`` and stored in ``settings`` so the
+    signed IF of every component is visible at the acquisition-script level.
+    '''
+    measurement_pulse = settings['exp_globals']['measurement_pulse']
+    init_buffer = measurement_pulse['init_buffer']
+    emp_delay = measurement_pulse['emp_delay']
+    meas_window = measurement_pulse['meas_window']
+    post_buffer = measurement_pulse['post_buffer']
+
+    timestep = xaxis[1] - xaxis[0]
+    data_start = int((init_buffer + emp_delay)/timestep)
+    back_start = int((init_buffer + emp_delay + meas_window + post_buffer)/timestep)
+    window_width = int(meas_window/timestep)
+
+    data_x = xaxis[data_start:data_start+window_width]
+    background = raw_data[:, back_start:back_start+window_width]
+    back_val = np.mean(background, axis=1, keepdims=True)
+    if settings['exp_settings']['subtract_background']:
+        raw_data = raw_data-back_val
+
+    LPF = settings['LPF']
+
+    digLO_sin_lsb2 = settings['digLO_sin_lsb2']
+    digLO_cos_lsb2 = settings['digLO_cos_lsb2']
+    digLO_sin_lsb1 = settings['digLO_sin_lsb1']
+    digLO_cos_lsb1 = settings['digLO_cos_lsb1']
+    digLO_sin_carr = settings['digLO_sin_carr']
+    digLO_cos_carr = settings['digLO_cos_carr']
+    digLO_sin_usb1 = settings['digLO_sin_usb1']
+    digLO_cos_usb1 = settings['digLO_cos_usb1']
+    digLO_sin_usb2 = settings['digLO_sin_usb2']
+    digLO_cos_usb2 = settings['digLO_cos_usb2']
+
+    store_all_full = settings['exp_settings'].get('store_full_trace_all_segments', False)
+
+    def filter_one_tone(digLO_sin, digLO_cos):
+        # Keep all segments in the measurement window, because those values
+        # become the five IQ point clouds. Full traces are only diagnostics.
+        filtered_sin_full_work = signal.sosfilt(LPF, raw_data*digLO_sin)
+        filtered_sin = filtered_sin_full_work[:, data_start:data_start+window_width].copy()
+        if store_all_full:
+            filtered_sin_full = filtered_sin_full_work
+        else:
+            filtered_sin_full = filtered_sin_full_work[0:1, :].copy()
+        del filtered_sin_full_work
+
+        filtered_cos_full_work = signal.sosfilt(LPF, raw_data*digLO_cos)
+        filtered_cos = filtered_cos_full_work[:, data_start:data_start+window_width].copy()
+        if store_all_full:
+            filtered_cos_full = filtered_cos_full_work
+        else:
+            filtered_cos_full = filtered_cos_full_work[0:1, :].copy()
+        del filtered_cos_full_work
+
+        filtered_tone = {}
+        filtered_tone['filtered_cos'] = filtered_cos
+        filtered_tone['filtered_sin'] = filtered_sin
+        filtered_tone['filtered_cos_full'] = filtered_cos_full
+        filtered_tone['filtered_sin_full'] = filtered_sin_full
+        filtered_tone['data_x'] = data_x
+        filtered_tone['xaxis'] = xaxis
+        return filtered_tone
+
+    # These calls remain explicit so the tone-to-LO mapping is easy to audit.
+    filtered_lsb2 = filter_one_tone(digLO_sin_lsb2, digLO_cos_lsb2)
+    filtered_lsb1 = filter_one_tone(digLO_sin_lsb1, digLO_cos_lsb1)
+    filtered_carr = filter_one_tone(digLO_sin_carr, digLO_cos_carr)
+    filtered_usb1 = filter_one_tone(digLO_sin_usb1, digLO_cos_usb1)
+    filtered_usb2 = filter_one_tone(digLO_sin_usb2, digLO_cos_usb2)
+
+    return filtered_lsb2, filtered_lsb1, filtered_carr, filtered_usb1, filtered_usb2
+
+def read_and_process_5toneDDC(card, settings, plot=False, IQstorage=True):
+    '''
+    Read the digitizer and return IQ data for all five tones.
+
+    Return order: lsb2, lsb1, carrier, usb1, usb2, time axis.
+    ``IQstorage`` is retained for API compatibility with the three-tone
+    acquisition routine.
+    '''
+    card.ArmAndWait()
+    I, Q = card.ReadAllData()
+    if settings['exp_settings'].get('save_diagnostic_raw_trace', False): settings['diagnostic_raw_trace'] = {'I': I[0].copy(), 'Q': Q[0].copy()}
+    Ip = I
+    Qp = Q
+
+    mixer_config = settings['exp_globals']['mixer_config']
+    Ipp, Qpp = remove_IQ_ellipse(Ip, Qp, mixer_config)
+    xaxis = np.linspace(0, card.samples, card.samples, endpoint=False)/card.sampleRate
+
+    I_lsb2, I_lsb1, I_carr, I_usb1, I_usb2 = extract_data_heterodyne_5toneDDC(Ipp, xaxis, settings)
+    Q_lsb2, Q_lsb1, Q_carr, Q_usb1, Q_usb2 = extract_data_heterodyne_5toneDDC(Qpp, xaxis, settings)
+
+    I_window_lsb2, Q_window_lsb2, I_time_lsb2, I_full_lsb2, Q_full_lsb2, I_time_full_lsb2 = extract_finalIQ(I_lsb2, Q_lsb2)
+    I_window_lsb1, Q_window_lsb1, I_time_lsb1, I_full_lsb1, Q_full_lsb1, I_time_full_lsb1 = extract_finalIQ(I_lsb1, Q_lsb1)
+    I_window_carr, Q_window_carr, I_time_carr, I_full_carr, Q_full_carr, I_time_full_carr = extract_finalIQ(I_carr, Q_carr)
+    I_window_usb1, Q_window_usb1, I_time_usb1, I_full_usb1, Q_full_usb1, I_time_full_usb1 = extract_finalIQ(I_usb1, Q_usb1)
+    I_window_usb2, Q_window_usb2, I_time_usb2, I_full_usb2, Q_full_usb2, I_time_full_usb2 = extract_finalIQ(I_usb2, Q_usb2)
+
+    lsb2_data = {}
+    lsb2_data['I_window'], lsb2_data['Q_window'] = I_window_lsb2, Q_window_lsb2
+    lsb2_data['I_full'], lsb2_data['Q_full'] = I_full_lsb2, Q_full_lsb2
+
+    lsb1_data = {}
+    lsb1_data['I_window'], lsb1_data['Q_window'] = I_window_lsb1, Q_window_lsb1
+    lsb1_data['I_full'], lsb1_data['Q_full'] = I_full_lsb1, Q_full_lsb1
+
+    carr_data = {}
+    carr_data['I_window'], carr_data['Q_window'] = I_window_carr, Q_window_carr
+    carr_data['I_full'], carr_data['Q_full'] = I_full_carr, Q_full_carr
+
+    usb1_data = {}
+    usb1_data['I_window'], usb1_data['Q_window'] = I_window_usb1, Q_window_usb1
+    usb1_data['I_full'], usb1_data['Q_full'] = I_full_usb1, Q_full_usb1
+
+    usb2_data = {}
+    usb2_data['I_window'], usb2_data['Q_window'] = I_window_usb2, Q_window_usb2
+    usb2_data['I_full'], usb2_data['Q_full'] = I_full_usb2, Q_full_usb2
+
+    if plot:
+        fft_mag_I = np.abs(np.fft.fft(Ip[0]))
+        fft_freq_I = np.fft.fftfreq(len(Ip[0]), 1/card.sampleRate)
+        fft_mag_Q = np.abs(np.fft.fft(Qp[0]))
+        fft_freq_Q = np.fft.fftfreq(len(Qp[0]), 1/card.sampleRate)
+
+        fig0 = plt.figure(975)
+        plt.clf()
+        ax = plt.subplot(2, 2, 1)
+        plt.plot(xaxis*1e6, Ip[0], label='raw V1')
+        plt.plot(xaxis*1e6, Qp[0], label='raw V2')
+        plt.xlabel('Time (us)')
+        plt.ylabel('Voltage')
+        ax.legend(loc='upper right')
+
+        ax = plt.subplot(2, 2, 2)
+        plt.plot(xaxis*1e6, np.sqrt(Ip[0]**2+Qp[0]**2), label='crude amplitude')
+        plt.plot(xaxis*1e6, np.sqrt(Ipp[0]**2+Qpp[0]**2), label='mixer corrected')
+        plt.xlabel('Time (us)')
+        plt.ylabel('Voltage')
+        ax.legend(loc='upper right')
+
+        ax = plt.subplot(2, 2, 3)
+        plt.plot(fft_freq_I[:len(fft_freq_I)//2]/1e6, np.log10(fft_mag_I[:len(fft_mag_I)//2]))
+        plt.xlabel('Frequency (MHz)')
+        plt.title('FFT raw V1')
+
+        ax = plt.subplot(2, 2, 4)
+        plt.plot(fft_freq_Q[:len(fft_freq_Q)//2]/1e6, np.log10(fft_mag_Q[:len(fft_mag_Q)//2]))
+        plt.xlabel('Frequency (MHz)')
+        plt.title('FFT raw V2')
+        fig0.tight_layout()
+        plt.show()
+        fig0.canvas.draw()
+        fig0.canvas.flush_events()
+
+        plot_data_extraction_5toneDDC(lsb2_data, lsb1_data, carr_data, usb1_data, usb2_data,
+                                      I_time_carr, I_time_full_carr)
+
+    return lsb2_data, lsb1_data, carr_data, usb1_data, usb2_data, I_time_full_carr
+
+def plot_data_extraction_5toneDDC(lsb2, lsb1, carr, usb1, usb2, time_extract, time_full):
+    '''Plot the five extracted envelopes and their full I/Q time traces.'''
+    tone_data = [lsb2, lsb1, carr, usb1, usb2]
+    tone_names = ['lsb2 (n=-2)', 'lsb1 (n=-1)', 'carrier (n=0)',
+                  'usb1 (n=+1)', 'usb2 (n=+2)']
+
+    fig = plt.figure('five-tone-data', figsize=(13, 7))
+    plt.clf()
+    for index, (tone, name) in enumerate(zip(tone_data, tone_names)):
+        ax = fig.add_subplot(2, 3, index+1)
+        amp = np.sqrt(tone['I_window'][0]**2+tone['Q_window'][0]**2)
+        amp_full = np.sqrt(tone['I_full'][0]**2+tone['Q_full'][0]**2)
+        ax.plot(time_full*1e6, amp_full, 'r', label='full trace')
+        ax.plot(time_extract*1e6, amp, 'b', label='measurement window')
+        ax.set_xlabel('Time (us)')
+        ax.set_title(name)
+        ax.grid()
+    fig.suptitle('Five-tone data-window check')
+    fig.tight_layout()
+    plt.show()
+    fig.canvas.draw()
+    fig.canvas.flush_events()
+
+    fig2 = plt.figure('five-tone-single', figsize=(13, 9))
+    plt.clf()
+    for index, (tone, name) in enumerate(zip(tone_data, tone_names)):
+        ax_I = fig2.add_subplot(5, 2, 2*index+1)
+        ax_I.plot(time_full*1e6, tone['I_full'][0], 'b')
+        ax_I.set_ylabel(name)
+        ax_I.set_title('I')
+        ax_I.grid()
+
+        ax_Q = fig2.add_subplot(5, 2, 2*index+2)
+        ax_Q.plot(time_full*1e6, tone['Q_full'][0], 'r')
+        ax_Q.set_title('Q')
+        ax_Q.grid()
+    ax_I.set_xlabel('Time (us)')
+    ax_Q.set_xlabel('Time (us)')
+    fig2.suptitle('Five-tone single-read I and Q')
+    fig2.tight_layout()
+    plt.show()
+    fig2.canvas.draw()
+    fig2.canvas.flush_events()
+
 def extract_finalIQ(Idata, Qdata):
     I_cos, I_sin = Idata['filtered_cos'], Idata['filtered_sin']
     I_cos_full, I_sin_full = Idata['filtered_cos_full'], Idata['filtered_sin_full']
@@ -2040,6 +2248,9 @@ def V_to_dBm(voltage):
     # 10*np.log10(voltage**2) + 30
     return 20*np.log10(voltage) - 10*np.log10(50) + 30
 
+def dBm_to_V(power):
+    return 10**((power - 30 + 10*np.log10(50))/20)
+
 
 def read_and_process_2Readouts_segments(card, settings, plot, IQstorage = True):
 
@@ -2138,3 +2349,389 @@ def read_and_process_2Readouts_segments(card, settings, plot, IQstorage = True):
     sb_data['I_window'], sb_data['Q_window'], sb_data['I_full'], sb_data['Q_full'] = I_window_sb, Q_window_sb, I_full_sb, Q_full_sb
         
     return carr_data, sb_data, I_time_full_carr
+
+def extract_data_heterodyne_6toneDDC(raw_data, xaxis, settings):
+    '''
+    Digitally down-convert the five moving comb tones and the fixed anchor.
+
+    The fixed return order is lsb2, lsb1, carrier, usb1, usb2, anchor.  The
+    anchor digital-LO arrays are recalculated by ``pulsed_6tones`` at every
+    carrier-frequency point because its physical RF frequency remains fixed.
+    '''
+    measurement_pulse = settings['exp_globals']['measurement_pulse']
+    init_buffer = measurement_pulse['init_buffer']
+    emp_delay = measurement_pulse['emp_delay']
+    meas_window = measurement_pulse['meas_window']
+    post_buffer = measurement_pulse['post_buffer']
+
+    timestep = xaxis[1]-xaxis[0]
+    data_start = int((init_buffer+emp_delay)/timestep)
+    back_start = int((init_buffer+emp_delay+meas_window+post_buffer)/timestep)
+    window_width = int(meas_window/timestep)
+
+    data_x = xaxis[data_start:data_start+window_width]
+    background = raw_data[:, back_start:back_start+window_width]
+    back_val = np.mean(background, axis=1, keepdims=True)
+    if settings['exp_settings']['subtract_background']:
+        raw_data = raw_data-back_val
+
+    LPF = settings['LPF']
+    store_all_full = settings['exp_settings'].get(
+        'store_full_trace_all_segments', False)
+
+    def filter_one_tone(digLO_sin, digLO_cos):
+        filtered_sin_full_work = signal.sosfilt(
+            LPF, raw_data*digLO_sin)
+        filtered_sin = filtered_sin_full_work[
+            :, data_start:data_start+window_width].copy()
+        if store_all_full:
+            filtered_sin_full = filtered_sin_full_work
+        else:
+            filtered_sin_full = filtered_sin_full_work[0:1, :].copy()
+        del filtered_sin_full_work
+
+        filtered_cos_full_work = signal.sosfilt(
+            LPF, raw_data*digLO_cos)
+        filtered_cos = filtered_cos_full_work[
+            :, data_start:data_start+window_width].copy()
+        if store_all_full:
+            filtered_cos_full = filtered_cos_full_work
+        else:
+            filtered_cos_full = filtered_cos_full_work[0:1, :].copy()
+        del filtered_cos_full_work
+
+        filtered_tone = {}
+        filtered_tone['filtered_cos'] = filtered_cos
+        filtered_tone['filtered_sin'] = filtered_sin
+        filtered_tone['filtered_cos_full'] = filtered_cos_full
+        filtered_tone['filtered_sin_full'] = filtered_sin_full
+        filtered_tone['data_x'] = data_x
+        filtered_tone['xaxis'] = xaxis
+        return filtered_tone
+
+    # Keep the six mappings explicit so a wrong LO cannot be hidden in a loop.
+    filtered_lsb2 = filter_one_tone(
+        settings['digLO_sin_lsb2'], settings['digLO_cos_lsb2'])
+    filtered_lsb1 = filter_one_tone(
+        settings['digLO_sin_lsb1'], settings['digLO_cos_lsb1'])
+    filtered_carr = filter_one_tone(
+        settings['digLO_sin_carr'], settings['digLO_cos_carr'])
+    filtered_usb1 = filter_one_tone(
+        settings['digLO_sin_usb1'], settings['digLO_cos_usb1'])
+    filtered_usb2 = filter_one_tone(
+        settings['digLO_sin_usb2'], settings['digLO_cos_usb2'])
+    filtered_anchor = filter_one_tone(
+        settings['digLO_sin_anchor'], settings['digLO_cos_anchor'])
+
+    return (filtered_lsb2, filtered_lsb1, filtered_carr,
+            filtered_usb1, filtered_usb2, filtered_anchor)
+
+def read_and_process_6toneDDC(card, settings, plot=False, IQstorage=True):
+    '''
+    Read the digitizer and return IQ data for the five-tone comb plus anchor.
+
+    Return order: lsb2, lsb1, carrier, usb1, usb2, anchor, time axis.
+    ``IQstorage`` is retained for compatibility with the existing routines.
+    '''
+    card.ArmAndWait()
+    I, Q = card.ReadAllData()
+    Ip = I
+    Qp = Q
+
+    mixer_config = settings['exp_globals']['mixer_config']
+    Ipp, Qpp = remove_IQ_ellipse(Ip, Qp, mixer_config)
+    xaxis = np.linspace(0, card.samples, card.samples,
+                        endpoint=False)/card.sampleRate
+
+    I_tones = extract_data_heterodyne_6toneDDC(Ipp, xaxis, settings)
+    Q_tones = extract_data_heterodyne_6toneDDC(Qpp, xaxis, settings)
+
+    final_tones = [extract_finalIQ(I_tone, Q_tone)
+                   for I_tone, Q_tone in zip(I_tones, Q_tones)]
+    tone_data = []
+    for I_window, Q_window, time_extract, I_full, Q_full, time_full in final_tones:
+        data = {}
+        data['I_window'], data['Q_window'] = I_window, Q_window
+        data['I_full'], data['Q_full'] = I_full, Q_full
+        tone_data.append(data)
+
+    if plot:
+        fft_mag_I = np.abs(np.fft.fft(Ip[0]))
+        fft_freq_I = np.fft.fftfreq(len(Ip[0]), 1/card.sampleRate)
+        fft_mag_Q = np.abs(np.fft.fft(Qp[0]))
+        fft_freq_Q = np.fft.fftfreq(len(Qp[0]), 1/card.sampleRate)
+
+        fig0 = plt.figure(976, figsize=(11, 7))
+        plt.clf()
+        ax = fig0.add_subplot(2, 2, 1)
+        ax.plot(xaxis*1e6, Ip[0], label='raw V1')
+        ax.plot(xaxis*1e6, Qp[0], label='raw V2')
+        ax.set_xlabel('Time (us)')
+        ax.set_ylabel('Voltage')
+        ax.legend(loc='upper right')
+
+        ax = fig0.add_subplot(2, 2, 2)
+        ax.plot(xaxis*1e6, np.sqrt(Ip[0]**2+Qp[0]**2),
+                label='crude amplitude')
+        ax.plot(xaxis*1e6, np.sqrt(Ipp[0]**2+Qpp[0]**2),
+                label='mixer corrected')
+        ax.set_xlabel('Time (us)')
+        ax.set_ylabel('Voltage')
+        ax.legend(loc='upper right')
+
+        ax = fig0.add_subplot(2, 2, 3)
+        ax.plot(fft_freq_I[:len(fft_freq_I)//2]/1e6,
+                np.log10(fft_mag_I[:len(fft_mag_I)//2]))
+        ax.set_xlabel('Frequency (MHz)')
+        ax.set_title('FFT raw V1')
+
+        ax = fig0.add_subplot(2, 2, 4)
+        ax.plot(fft_freq_Q[:len(fft_freq_Q)//2]/1e6,
+                np.log10(fft_mag_Q[:len(fft_mag_Q)//2]))
+        ax.set_xlabel('Frequency (MHz)')
+        ax.set_title('FFT raw V2')
+        fig0.tight_layout()
+        plt.show()
+        fig0.canvas.draw()
+        fig0.canvas.flush_events()
+
+        plot_data_extraction_6toneDDC(
+            tone_data[0], tone_data[1], tone_data[2], tone_data[3],
+            tone_data[4], tone_data[5], final_tones[2][2],
+            final_tones[2][5])
+
+    return tuple(tone_data)+(final_tones[2][5],)
+
+def plot_data_extraction_6toneDDC(lsb2, lsb1, carr, usb1, usb2, anchor,
+                                  time_extract, time_full):
+    '''Plot the six extracted envelopes and their full I/Q time traces.'''
+    tone_data = [lsb2, lsb1, carr, usb1, usb2, anchor]
+    tone_names = ['lsb2 (n=-2)', 'lsb1 (n=-1)', 'carrier (n=0)',
+                  'usb1 (n=+1)', 'usb2 (n=+2)', 'fixed anchor']
+
+    fig = plt.figure(996, figsize=(13, 8))
+    plt.clf()
+    for index, (tone, name) in enumerate(zip(tone_data, tone_names)):
+        ax = fig.add_subplot(2, 3, index+1)
+        amp = np.sqrt(tone['I_window'][0]**2+tone['Q_window'][0]**2)
+        amp_full = np.sqrt(tone['I_full'][0]**2+tone['Q_full'][0]**2)
+        ax.plot(time_full*1e6, amp_full, 'r', label='full trace')
+        ax.plot(time_extract*1e6, amp, 'b', label='measurement window')
+        ax.set_xlabel('Time (us)')
+        ax.set_title(name)
+        ax.grid()
+    fig.suptitle('Six-tone data-window check')
+    fig.tight_layout()
+    plt.show()
+    fig.canvas.draw()
+    fig.canvas.flush_events()
+
+    fig2 = plt.figure(986, figsize=(13, 10))
+    plt.clf()
+    for index, (tone, name) in enumerate(zip(tone_data, tone_names)):
+        ax_I = fig2.add_subplot(6, 2, 2*index+1)
+        ax_I.plot(time_full*1e6, tone['I_full'][0], 'b')
+        ax_I.set_ylabel(name)
+        ax_I.set_title('I')
+        ax_I.grid()
+
+        ax_Q = fig2.add_subplot(6, 2, 2*index+2)
+        ax_Q.plot(time_full*1e6, tone['Q_full'][0], 'r')
+        ax_Q.set_title('Q')
+        ax_Q.grid()
+    ax_I.set_xlabel('Time (us)')
+    ax_Q.set_xlabel('Time (us)')
+    fig2.suptitle('Six-tone single-read I and Q')
+    fig2.tight_layout()
+    plt.show()
+    fig2.canvas.draw()
+    fig2.canvas.flush_events()
+
+
+
+def read_and_process_TripleDDC_thesis_capture(card, settings, plot=False,
+                                               IQstorage=True):
+    '''
+    Acquire and process one three-tone batch while retaining the raw records.
+
+    This follows ``read_and_process_TripleDDC``: ReadAllData is called once,
+    the existing mixer correction is applied, the existing TripleDDC
+    extraction is used for both channels, and ``extract_finalIQ`` performs the
+    final recombination. Return order is carrier, USB, LSB, time, capture.
+
+    The raw arrays are the unmodified values returned by the digitizer driver,
+    before mixer correction, digital mixing, filtering or averaging.
+    '''
+    if int(settings['exp_settings']['averages']) != 1:
+        raise ValueError(
+            'Use averages=1 so the capture contains individual records.')
+    if settings['exp_settings'].get('subtract_background', False):
+        raise ValueError(
+            'Use subtract_background=False. Raw baselines are saved directly.')
+
+    card.ArmAndWait()
+    card_return_0, card_return_1 = card.ReadAllData()
+
+    raw_return_0 = np.array(card_return_0, copy=True)
+    raw_return_1 = np.array(card_return_1, copy=True)
+    process_return_0 = np.atleast_2d(raw_return_0)
+    process_return_1 = np.atleast_2d(raw_return_1)
+
+    if process_return_0.shape != process_return_1.shape:
+        raise ValueError('The two digitizer returns have different shapes.')
+    if process_return_0.shape[-1] != int(card.samples):
+        raise ValueError(
+            'Digitizer return length does not match card.samples.')
+
+    mixer_config = settings['exp_globals']['mixer_config']
+    corrected_0, corrected_1 = remove_IQ_ellipse(
+        process_return_0, process_return_1, mixer_config)
+    xaxis = np.linspace(
+        0, card.samples, card.samples, endpoint=False)/card.sampleRate
+
+    filtered_0 = extract_data_heterodyne_TripleDDC(
+        corrected_0, xaxis, settings)
+    filtered_1 = extract_data_heterodyne_TripleDDC(
+        corrected_1, xaxis, settings)
+
+    tone_names = ['carr', 'usb', 'lsb']
+    tone_output = {}
+    capture_tones = {}
+    save_products = settings['exp_settings'].get(
+        'save_intermediate_products', True)
+
+    for tone_index, tone in enumerate(tone_names):
+        values = extract_finalIQ(
+            filtered_0[tone_index], filtered_1[tone_index])
+        I_window, Q_window, data_x, I_full, Q_full, time_full = values
+
+        tone_data = {}
+        tone_data['I_window'] = I_window
+        tone_data['Q_window'] = Q_window
+        tone_data['I_full'] = I_full
+        tone_data['Q_full'] = Q_full
+        tone_output[tone] = tone_data
+
+        capture_tones[tone] = {}
+        capture_tones[tone]['I_window'] = I_window
+        capture_tones[tone]['Q_window'] = Q_window
+        capture_tones[tone]['I_full'] = I_full
+        capture_tones[tone]['Q_full'] = Q_full
+        capture_tones[tone]['I_mean'] = np.mean(I_window, axis=1)
+        capture_tones[tone]['Q_mean'] = np.mean(Q_window, axis=1)
+        capture_tones[tone]['filtered_return_0'] = filtered_0[tone_index]
+        capture_tones[tone]['filtered_return_1'] = filtered_1[tone_index]
+        capture_tones[tone]['digital_reference'] = {
+            'frequency_Hz': settings['ddc_frequencies_Hz'][tone],
+            'phase_rad': 0.0,
+            'cos': np.array(settings['digLO_cos_'+tone], copy=True),
+            'sin': np.array(settings['digLO_sin_'+tone], copy=True),
+        }
+
+        if save_products:
+            cos_reference = settings['digLO_cos_'+tone]
+            sin_reference = settings['digLO_sin_'+tone]
+            capture_tones[tone]['mixed_products'] = {
+                'return_0_cos': corrected_0*cos_reference,
+                'return_0_sin': corrected_0*sin_reference,
+                'return_1_cos': corrected_1*cos_reference,
+                'return_1_sin': corrected_1*sin_reference,
+            }
+
+    measurement_pulse = settings['exp_globals']['measurement_pulse']
+    timestep = 1/card.sampleRate
+    data_start = int((measurement_pulse['init_buffer']
+                      + measurement_pulse['emp_delay'])/timestep)
+    window_width = int(measurement_pulse['meas_window']/timestep)
+    data_stop = data_start+window_width
+
+    card_settings = {}
+    for setting_name in [
+            'sampleRate', 'samples', 'segments', 'averages', 'triggerDelay',
+            'activeChannels', 'channelRange', 'triggerSlope', 'timeout']:
+        if hasattr(card, setting_name):
+            setting_value = getattr(card, setting_name)
+            if isinstance(setting_value, np.ndarray):
+                setting_value = setting_value.copy()
+            card_settings[setting_name] = setting_value
+
+    capture = {}
+    capture['raw_voltage_records'] = {
+        'card_return_0': raw_return_0,
+        'card_return_1': raw_return_1,
+    }
+    capture['corrected_voltage_records'] = {
+        'card_return_0': corrected_0,
+        'card_return_1': corrected_1,
+    }
+    capture['record_time_s'] = xaxis
+    capture['digitizer_settings'] = card_settings
+    capture['integration_window'] = {
+        'start_index': data_start,
+        'stop_index_exclusive': data_stop,
+        'time_s': xaxis[data_start:data_stop],
+        'empirical_delay_s': measurement_pulse['emp_delay'],
+    }
+    capture['filter_sos'] = np.array(settings['LPF'], copy=True)
+    capture['tones'] = capture_tones
+    capture['processing_convention'] = {
+        'physical_connections': settings['exp_settings'].get(
+            'physical_connections', {
+                'ADC_channel_1': 'mixer I',
+                'ADC_channel_2': 'mixer Q'}),
+        'software_return_order': settings['exp_settings'].get(
+            'software_return_order', [
+                'card_return_0 = ADC channel 1',
+                'card_return_1 = ADC channel 2']),
+        'preprocessing': (
+            'remove_IQ_ellipse(return_0, return_1, mixer_config); '
+            'no channel swap before this call'),
+        'ellipse_corrected_return_0': (
+            "cos(phi)*(return_0-center[0]) + "
+            "sin(phi)*(return_1-center[1]) + center[0]"),
+        'ellipse_corrected_return_1': (
+            "(-sin(phi)*(return_0-center[0]) + "
+            "cos(phi)*(return_1-center[1]))*axes[0]/axes[1] + center[1]"),
+        'digital_reference_time_origin': (
+            't=0 is the first sample of the acquired record'),
+        'digital_reference_phase_rad': 0.0,
+        'mixing': 'each corrected voltage is multiplied by cos and sin',
+        'filtering': 'scipy.signal.sosfilt; causal; zero initial state',
+        'final_I': '(return_0_cos - return_1_sin)/2',
+        'final_Q': '(return_0_sin + return_1_cos)/2',
+        'background_subtraction': False,
+    }
+
+    if plot:
+        fig = plt.figure(1971, figsize=(11, 7))
+        plt.clf()
+        ax = fig.add_subplot(2, 1, 1)
+        ax.plot(xaxis*1e6, process_return_0[0], label='card return 0')
+        ax.plot(xaxis*1e6, process_return_1[0], label='card return 1')
+        ax.set_xlabel('Time (us)')
+        ax.set_ylabel('Voltage')
+        ax.grid()
+        ax.legend()
+
+        ax = fig.add_subplot(2, 1, 2)
+        for tone, color in zip(tone_names, ['C0', 'C1', 'C2']):
+            ax.plot(
+                xaxis*1e6, tone_output[tone]['I_full'][0],
+                color=color, label=tone+' I')
+            ax.plot(
+                xaxis*1e6, tone_output[tone]['Q_full'][0],
+                color=color, linestyle='--', label=tone+' Q')
+        ax.axvspan(
+            xaxis[data_start]*1e6, xaxis[data_stop-1]*1e6,
+            color='gray', alpha=0.15)
+        ax.set_xlabel('Time (us)')
+        ax.set_ylabel('Recovered quadrature')
+        ax.grid()
+        ax.legend(ncol=3)
+        fig.tight_layout()
+        plt.show()
+        fig.canvas.draw()
+        fig.canvas.flush_events()
+
+    return (tone_output['carr'], tone_output['usb'], tone_output['lsb'],
+            xaxis, capture)

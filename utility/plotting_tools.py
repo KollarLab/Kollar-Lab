@@ -7,6 +7,7 @@ Created on Tue Nov 10 10:46:45 2020
 
 import matplotlib.pyplot as plt
 import numpy as np
+import mplcursors
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 from scipy.signal import find_peaks, savgol_filter
 
@@ -139,6 +140,153 @@ def simplescan_plot(full_data, singledata,
     fig.canvas.draw()
     fig.canvas.flush_events()
     return
+
+def simplescan_plot_TripleDDC(full_data, singledata, 
+                    yaxis, 
+                    scanname, 
+                    labels, 
+                    identifier='', 
+                    fig_num='', 
+                    cmap='hot', 
+                    vmin=np.nan, vmax=np.nan,
+                    IQdata = False):  
+    
+    if fig_num == '':
+        fig = plt.figure(figsize=(13,8))
+    else:
+        fig = plt.figure(fig_num, figsize=(13,8))
+    plt.clf()
+    
+    #modifying this function so that it can plot mag/phase data or I/Q data
+    if not IQdata:
+        key1_1, key1_2, key1_3 = 'mags_carr', 'mags_usb', 'mags_lsb'
+        title1_1, title1_2, title1_3 = 'Mag_carr', 'Mag_usb', 'Mag_lsb'
+        
+        key2_1, key2_2, key2_3 = 'phases_carr', 'phases_usb', 'phases_lsb'
+        title2_1, title2_2, title2_3 = 'Phase_carr', 'Phase_usb', 'Phase_lsb'
+        
+        ax = plt.subplot(3,2,1)
+        general_colormap_subplot(ax,full_data['xaxis'], yaxis['carr'], full_data[key1_1], labels, title1_1, cmap, vmin, vmax)
+        
+        ax = plt.subplot(3,2,2)
+        plt.plot(singledata['xaxis'], singledata[key1_1])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title1_1)
+        
+        ax = plt.subplot(3,2,3)
+        general_colormap_subplot(ax,full_data['xaxis'], yaxis['usb'], full_data[key1_2], labels, title1_2, cmap, vmin, vmax)
+        
+        ax = plt.subplot(3,2,4)
+        plt.plot(singledata['xaxis'], singledata[key1_2])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title1_2)
+        
+        ax = plt.subplot(3,2,5)
+        general_colormap_subplot(ax,full_data['xaxis'], yaxis['lsb'], full_data[key1_3], labels, title1_3, cmap, vmin, vmax)
+        
+        ax = plt.subplot(3,2,6)
+        plt.plot(singledata['xaxis'], singledata[key1_3])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title1_3)
+        
+        plt.suptitle('Filename: {}, {}'.format(scanname, identifier))
+        plt.tight_layout()
+        mplcursors.cursor(fig, multiple=True)
+        
+        fig.canvas.draw()
+        fig.canvas.flush_events()
+        
+    else:
+        key1_1, key1_2, key1_3 = 'I_carr', 'I_usb', 'I_lsb'
+        title1_1, title1_2, title1_3 = 'I_carr', 'I_usb', 'I_lsb'
+        
+        key2_1, key2_2, key2_3 = 'Q_carr', 'Q_usb', 'Q_lsb'
+        title2_1, title2_2, title2_3 = 'Q_carr', 'Q_usb', 'Q_lsb'
+        
+        ax = plt.subplot(3,2,1)
+        plt.plot(singledata['xaxis'], singledata[key1_1])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title1_1)
+        
+        ax = plt.subplot(3,2,2)
+        plt.plot(singledata['xaxis'], singledata[key2_1])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title2_1)
+        
+        ax = plt.subplot(3,2,3)
+        plt.plot(singledata['xaxis'], singledata[key1_2])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title1_2)
+        
+        ax = plt.subplot(3,2,4)
+        plt.plot(singledata['xaxis'], singledata[key2_2])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title2_2)
+        
+        ax = plt.subplot(3,2,5)
+        plt.plot(singledata['xaxis'], singledata[key1_3])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title1_3)
+        
+        ax = plt.subplot(3,2,6)
+        plt.plot(singledata['xaxis'], singledata[key2_3])
+        plt.xlabel(labels[0])
+        plt.title('Single shot ' + title2_3)
+
+    
+        plt.suptitle('Filename: {}, {}'.format(scanname, identifier))
+        plt.tight_layout()
+        mplcursors.cursor(fig, multiple=True)
+        
+        fig.canvas.draw()
+        fig.canvas.flush_events()
+    return fig
+
+def simplescan_plot_5toneDDC(full_data, singledata, yaxis, scanname, labels,
+                             identifier='', fig_num='', cmap='hot',
+                             vmin=np.nan, vmax=np.nan):
+    '''
+    Plot the five DDC components in the fixed order
+    [lsb2, lsb1, carrier, usb1, usb2].
+
+    Each row contains the power-sweep magnitude map, the most recent
+    magnitude trace, and the most recent phase trace.
+    '''
+    if fig_num == '':
+        fig = plt.figure(figsize=(16, 16))
+    else:
+        fig = plt.figure(fig_num, figsize=(16, 16))
+    plt.clf()
+
+    tone_keys = ['lsb2', 'lsb1', 'carr', 'usb1', 'usb2']
+    tone_titles = ['LSB2 (n=-2)', 'LSB1 (n=-1)', 'Carrier (n=0)',
+                   'USB1 (n=+1)', 'USB2 (n=+2)']
+
+    for row, (tone, title) in enumerate(zip(tone_keys, tone_titles)):
+        ax = fig.add_subplot(5, 3, 3*row+1)
+        general_colormap_subplot(ax, full_data['xaxis'], yaxis[tone],
+                                 full_data['mags_'+tone], labels,
+                                 'Magnitude '+title, cmap, vmin, vmax)
+
+        ax = fig.add_subplot(5, 3, 3*row+2)
+        ax.plot(singledata['xaxis'], singledata['mags_'+tone])
+        ax.set_xlabel(labels[0])
+        ax.set_title('Latest magnitude '+title)
+        ax.grid()
+
+        ax = fig.add_subplot(5, 3, 3*row+3)
+        ax.plot(singledata['xaxis'], singledata['phases_'+tone])
+        ax.set_xlabel(labels[0])
+        ax.set_ylabel('Phase (degrees)')
+        ax.set_title('Latest phase '+title)
+        ax.grid()
+
+    fig.suptitle('Filename: {}, {}'.format(scanname, identifier))
+    fig.tight_layout()
+    mplcursors.cursor(fig, multiple=True)
+    fig.canvas.draw()
+    fig.canvas.flush_events()
+    return fig
 
 def simplescan_plot_update(full_data, 
                            singledata, 

@@ -28,7 +28,7 @@ def get_cavity_freq(instruments, calibration, exp_globals, freq_range=10e6, freq
     settings['stop_freq']       = cav_center+span/2
     settings['freq_points']     = freq_points
     
-    settings['start_power']     = -50
+    settings['start_power']     = calibration['CAV_Power']
     settings['power_points']    = 1
     
     #Card settings
