@@ -77,7 +77,7 @@ def pulsed_trans(soc, soccfg, instruments, settings):
         'cav_channel': exp_globals['cav_channel']['ID'],
         'ro_channel': exp_globals['ro_channel']['ID'],
         'ro_card' : exp_globals['Readout_Card'],
-        'nqz_c': 2,
+        'nqz_c': exp_globals['cav_channel']['nqz'],
         'cav_phase': m_pulse['cav_phase'],
         'meas_window': m_pulse['meas_window'],
         'meas_time': m_pulse['meas_pos'],

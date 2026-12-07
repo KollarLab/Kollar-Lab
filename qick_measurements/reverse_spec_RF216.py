@@ -343,7 +343,7 @@ def meas_T1(soc,soccfg,instruments,settings):
         plt.suptitle('Live Transmission data (no fit)\n'+filename)
         fig.canvas.draw()
         fig.canvas.flush_events()
-        plt.savefig(os.path.join(saveDir, filename+'_no_fit.png'), dpi = 150)
+        #plt.savefig(os.path.join(saveDir, filename+'_no_fit.png'), dpi = 150)
     
         # fig2 = plt.figure(2,figsize=(13,8))
         # plt.clf()
@@ -353,7 +353,8 @@ def meas_T1(soc,soccfg,instruments,settings):
     
         # plt.savefig(os.path.join(saveDir, filename+'_fulldata.png'), dpi = 150)
         userfuncs.SaveFull(saveDir, filename, ['fpts', 'amp_int'], locals(), expsettings=settings, instruments=instruments)
-        
+     
+    plt.savefig(os.path.join(saveDir, filename+'_no_fit.png'), dpi = 150)
         
         
     

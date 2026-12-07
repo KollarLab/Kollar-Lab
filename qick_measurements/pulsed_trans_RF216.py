@@ -177,7 +177,7 @@ def pulsed_trans(soc,soccfg,instruments,settings):
                 print('\'all_filter\', \'cav_filter\', \'ro_filter\', and\'no_filter\'')
                 return
             
-            holder = prog.acquire_decimated(soc, rounds = exp_settings['rounds'], load_pulses=True, progress=False)
+            holder = prog.acquire_decimated(soc, rounds = exp_settings['rounds'], progress=False)
             
             iq = holder[0]
             

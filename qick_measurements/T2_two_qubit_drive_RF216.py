@@ -13,7 +13,8 @@ import matplotlib.pyplot as plt
 import userfuncs
 import time
 
-from utility.userfits import fit_T2, fit_T1
+#from utility.userfits import fit_T2, fit_T1
+from utility.userfits_dualrail import fit_T2
 from utility.plotting_tools import general_colormap_subplot
 from utility.measurement_helpers import estimate_time
 

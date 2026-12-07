@@ -13,8 +13,8 @@ import os
 import matplotlib.pyplot as plt
 import userfuncs
 import time
-
 from utility.userfits import fit_T2, fit_T1
+from utility.userfits_dualrail import fit_T2DR
 from utility.plotting_tools import general_colormap_subplot
 from utility.measurement_helpers import estimate_time
 
@@ -121,6 +121,17 @@ class T2_sequence(AveragerProgramV2):
             length=0.015,   # us
             phrst=1
         )
+        
+        # Phase reset pulse
+        self.add_pulse(
+            ch=gen_ch, name="cav_phrst", ro_ch=ro_ch,
+            style="const",
+            freq=cfg["cav_freq"],
+            phase=0,
+            gain=0,
+            length=0.015,   # us
+            phrst=1
+        )
 
         self.send_readoutconfig(ch=ro_ch, name="myro", t=0)
 
@@ -153,10 +164,13 @@ class T2_sequence(AveragerProgramV2):
         
 
         # Optional phase reset
-        print(cfg.get('phase_reset', False))
-        if cfg.get("phase_reset", False):
+        #print(cfg.get('phase_reset', False))
+        #if cfg.get("phase_reset", False):
+        if cfg['phase_reset']:
+            print('phase_reset_true')
             self.pulse(ch=cfg["qub_1_channel"], name="qub_1_phrst", t=0)
             self.pulse(ch=cfg["qub_2_channel"], name="qub_2_phrst", t=0)
+            self.pulse(ch=cfg["cav_channel"], name="cav_phrst", t=0)
             
         # Trigger ADC
         self.trigger(ros=[cfg['ro_channel']], pins=[0], t=float(cfg["adc_trig_offset"]))
@@ -220,10 +234,13 @@ def meas_T2(soc,soccfg,instruments,settings):
     q_1_pulse = exp_globals['qubit_pulse_D1']
         
 
-    qub_2_ch = exp_globals['qub_channel_2']
-    qub_2_channel = exp_globals['qub_channel_2']['ID']
-    q_2_pulse = exp_globals['qubit_pulse_D2']
+    # qub_2_ch = exp_globals['qub_channel_2']
+    # qub_2_channel = exp_globals['qub_channel_2']['ID']
+    # q_2_pulse = exp_globals['qubit_pulse_D2']
         
+    qub_2_ch = exp_globals['qub_channel_1']
+    qub_2_channel = exp_globals['qub_channel_1']['ID']
+    q_2_pulse = exp_globals['qubit_pulse_D1']
     
    # if exp_globals['LO']:
     if False:
@@ -298,25 +315,29 @@ def meas_T2(soc,soccfg,instruments,settings):
     soc.rfb_set_gen_rf(qub_1_ch['ID'], qub_1_ch['Atten_1'], qub_1_ch['Atten_2'])
     soc.rfb_set_gen_rf(qub_2_ch['ID'], qub_2_ch['Atten_1'], qub_2_ch['Atten_2'])
     # Set attenuator on ADC.
-    soc.rfb_set_ro_rf(ro_ch['ID'], ro_ch['Atten'])
+    if exp_globals['Readout_Card'] == "ADC_Card":
+        soc.rfb_set_ro_rf(ro_ch['ID'], ro_ch['Atten'])
     
     if exp_settings['filter'] == 'all_filter':
         soc.rfb_set_gen_filter(config['cav_channel'], fc=config['cav_freq']/1000, ftype='bandpass', bw=exp_globals['cav_channel']['BW'])
-        soc.rfb_set_ro_filter(config['ro_channel'], fc=config['cav_freq']/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
+        if exp_globals['Readout_Card'] == "ADC_Card":
+            soc.rfb_set_ro_filter(config['ro_channel'], fc=config['cav_freq']/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
 
         soc.rfb_set_gen_filter(config['qub_1_channel'], fc=config['qub_1_freq']/1000, ftype='bandpass', bw=qub_1_ch['BW'])
         soc.rfb_set_gen_filter(config['qub_2_channel'], fc=config['qub_2_freq']/1000, ftype='bandpass', bw=qub_2_ch['BW'])
 
     elif exp_settings['filter'] == 'no_qubit_filter':
         soc.rfb_set_gen_filter(config['cav_channel'], fc=config['cav_freq']/1000, ftype='bandpass', bw=exp_globals['cav_channel']['BW'])
-        soc.rfb_set_ro_filter(config['ro_channel'], fc=config['cav_freq']/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
+        if exp_globals['Readout_Card'] == "ADC_Card":
+            soc.rfb_set_ro_filter(config['ro_channel'], fc=config['cav_freq']/1000, ftype='bandpass', bw=exp_globals['ro_channel']['BW'])
 
         soc.rfb_set_gen_filter(config['qub_1_channel'], fc=config['qub_1_freq']/1000, ftype='bypass')
         soc.rfb_set_gen_filter(config['qub_2_channel'], fc=config['qub_2_freq']/1000, ftype='bypass')
         
     elif exp_settings['filter'] == 'no_filter':
         soc.rfb_set_gen_filter(config['cav_channel'], fc=config['cav_freq']/1000, ftype='bypass')
-        soc.rfb_set_ro_filter(config['ro_channel'], fc=config['cav_freq']/1000, ftype='bypass')
+        if exp_globals['Readout_Card'] == "ADC_Card":
+            soc.rfb_set_ro_filter(config['ro_channel'], fc=config['cav_freq']/1000, ftype='bypass')
 
         soc.rfb_set_gen_filter(config['qub_1_channel'], fc=config['qub_1_freq']/1000, ftype='bypass')
         soc.rfb_set_gen_filter(config['qub_2_channel'], fc=config['qub_2_freq']/1000, ftype='bypass')
@@ -340,7 +361,8 @@ def meas_T2(soc,soccfg,instruments,settings):
     taus = np.round(tau_list, 9)
     
     indices = list(range(len(taus)))
-    np.random.shuffle(indices)
+    if exp_settings['randomize_times']:
+        np.random.shuffle(indices)
     
     amp_int = np.zeros(len(taus))
     amp_orig = np.zeros(len(taus))
@@ -411,7 +433,7 @@ def meas_T2(soc,soccfg,instruments,settings):
             raise ValueError(f"Unsupported T2_mode: {config['T2_mode']}")
 
         prog = T2_sequence(soccfg,reps = exp_settings['reps'], final_delay = None, final_wait = 0, cfg = config)
-        holder = prog.acquire(soc, rounds = exp_settings['rounds'], load_pulses=True, progress=False)
+        holder = prog.acquire(soc, rounds = exp_settings['rounds'], progress=False)#load_pulses=True,
         
         
         I_sig, Q_sig   = [holder[0][0][0], holder[0][0][1]] #<I>, <Q> for signal trace
@@ -477,6 +499,7 @@ def meas_T2(soc,soccfg,instruments,settings):
     # -------------------------
     if config['T2_mode'] == 'T2':
         # ----- T2 fit (oscillatory) -----
+        T1_guess_s   = exp_settings['T1_guess_us'] * 1e-6  # s
         T2_guess_s   = exp_settings['T2_guess_us'] * 1e-6  # s
         amp_guess    = np.max(amp_int) - np.min(amp_int)
         offset_guess = np.mean(amp_int[-10:])
@@ -486,14 +509,14 @@ def meas_T2(soc,soccfg,instruments,settings):
         freq_guess_hz = exp_settings.get('synthetic_detuning', 0.0)  # Hz
         phi_guess     = 0.0
     
-        fit_guess = [T2_guess_s, amp_guess, offset_guess, freq_guess_hz, phi_guess]
-        T2_s, amp, offset, freq_hz, phi, fit_x_s, fit_y = fit_T2(taus_s, amp_int, fit_guess)
+        fit_guess = [T1_guess_s, T2_guess_s, amp_guess, offset_guess, freq_guess_hz, phi_guess]
+        T1_s, T2_s, amp, offset, freq_hz, phi, fit_x_s, fit_y = fit_T2DR(taus_s, amp_int)#, fit_guess)
     
         fig3 = plt.figure(3)
         plt.clf()
         plt.plot(taus, amp_int)
         plt.plot(fit_x_s * 1e6, fit_y)
-        plt.title(f'T2: {T2_s*1e6:.3f} us, freq: {freq_hz/1e6:.3f} MHz\n{filename}')
+        plt.title(f'T1: {T1_s*1e6:.3f} us, T2: {T2_s*1e6:.3f} us, freq: {freq_hz/1e6:.3f} MHz\n{filename}')
         plt.xlabel('Time (us)')
         plt.ylabel('Amplitude')
         fig3.canvas.draw()
@@ -511,7 +534,7 @@ def meas_T2(soc,soccfg,instruments,settings):
         offset_guess = np.mean(amp_int[-10:])
     
         taus_s = taus * 1e-6  # us -> s
-        fit_guess = [T2_guess_s, amp_guess, offset_guess]
+        fit_guess = [T1_guess_s, T2_guess_s, amp_guess, offset_guess]
     
         T2_s, amp, offset, fit_x_s, fit_y = fit_T1(taus_s, amp_int, fit_guess)
     
