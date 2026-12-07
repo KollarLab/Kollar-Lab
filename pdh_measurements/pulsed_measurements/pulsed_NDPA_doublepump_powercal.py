@@ -18,9 +18,9 @@ def get_default_settings():
     settings['meas_type'] = 'pulsed_NDPA_doublepump_powercal'
 
     # vbias parameters
-    settings['start_voltage']    = 0.4
-    settings['stop_voltage']     = 0.9
-    settings['voltage_points']   = 15
+    settings['start_JPA_bias']    = 0.4
+    settings['stop_JPA_bias']     = 0.9
+    settings['JPA_bias_points']   = 15
 
     # pump parameters
     settings['total_pump_power'] = -30
@@ -72,8 +72,13 @@ def pulsed_NDPA_doublepump_powercal(instruments, settings):
     filename_template = exp_settings['scanname'] + '{}V' + stamp
 
     # vbias settings
-    voltage_points = exp_settings['voltage_points']
-    voltages = np.round(np.linspace(exp_settings['start_voltage'],exp_settings['stop_voltage'],voltage_points),5)
+    JPA_bias_points = exp_settings['JPA_bias_points']
+    pumpbias_enabled = (
+        JPA_bias_points is not None
+    )
+    JPA_biass = [0]
+    if pumpbias_enabled:
+        JPA_biass = np.round(np.linspace(exp_settings['start_JPA_bias'],exp_settings['stop_JPA_bias'],JPA_bias_points),6)
     
     # Cavity settings
     carr_freq = exp_settings['carr_freq']
@@ -111,9 +116,10 @@ def pulsed_NDPA_doublepump_powercal(instruments, settings):
 
 
 
-    # voltage bias settings
-    pumpbias.voltage_ramp(0)
-    pumpbias.Output = 'On'
+    # JPA_bias bias settings
+    if pumpbias_enabled:
+        pumpbias.current_ramp(0)
+        pumpbias.Output = 'On'
     
     # Generator settings
     cavitygen.Freq   = cav_freq
@@ -158,12 +164,13 @@ def pulsed_NDPA_doublepump_powercal(instruments, settings):
     # 3. for loop pump detuning
     ###################################################
     tstart = time.time()
-    for vind in range(voltage_points):
-        current_voltage = voltages[vind]
-        pumpbias.voltage_ramp(voltages[vind])
-        print(f'Current voltage: {current_voltage}.')
+    for vind in range(JPA_bias_points):
+        current_JPA_bias = JPA_biass[vind]
+        if pumpbias_enabled:
+            pumpbias.current_ramp(JPA_biass[vind])
+        print(f'Current JPA_bias: {current_JPA_bias}.')
 
-        filename = filename_template.format(current_voltage)
+        filename = filename_template.format(current_JPA_bias)
         first_it = True
 
         I_full = np.zeros((pump_power_points, pump_power_points))
@@ -404,7 +411,7 @@ def pulsed_NDPA_doublepump_powercal(instruments, settings):
             simplescan_plot(full_data, single_data, yaxis, filename, labels, identifier='', fig_num=1)
             plt.savefig(os.path.join(saveDir, filename+'.png'), dpi = 150)
             
-        userfuncs.SaveFull(saveDir, filename, ['full_data', 'full_data_off', 'current_voltage'], 
+        userfuncs.SaveFull(saveDir, filename, ['full_data', 'full_data_off', 'current_JPA_bias'], 
                             locals(), expsettings=settings, instruments=instruments, saveHWsettings=True)
 
 

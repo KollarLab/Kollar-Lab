@@ -6,7 +6,7 @@ import matplotlib.gridspec as gridspec
 
 import userfuncs
 from utility.plotting_tools import simplescan_plot
-from pdh_measurements.utility.measurement_helpers_pdh import configure_card, estimate_time, read_and_process_JPA, get_amp_comps, total_power, V_to_dBm
+from pdh_measurements.utility.measurement_helpers_pdh import configure_card, read_and_process_JPA, get_amp_comps, V_to_dBm
 from pdh_measurements.utility.scheduler_pdh import scheduler_pdh
 
 import scipy.signal as signal
@@ -18,9 +18,9 @@ def get_default_settings():
     settings['meas_type'] = 'pulsed_NDPA_cal'
 
     # vbias parameters
-    settings['start_voltage']    = 0.4
-    settings['stop_voltage']     = 0.9
-    settings['voltage_points']   = 15
+    settings['start_JPA_bias']    = 0.4
+    settings['stop_JPA_bias']     = 0.9
+    settings['JPA_bias_points']   = 15
 
     # pump parameters
     settings['total_pump_power'] = -30
@@ -71,8 +71,13 @@ def pulsed_NDPA_cal(instruments, settings):
     filename_template = exp_settings['scanname'] + '_{}V_{}dBm_' + stamp
 
     # vbias settings
-    voltage_points = exp_settings['voltage_points']
-    voltages = np.round(np.linspace(exp_settings['start_voltage'],exp_settings['stop_voltage'],voltage_points),3)
+    JPA_bias_points = exp_settings['JPA_bias_points']
+    pumpbias_enabled = (
+        JPA_bias_points is not None
+    )
+    JPA_biass = [0]
+    if pumpbias_enabled:
+        JPA_biass = np.round(np.linspace(exp_settings['start_JPA_bias'],exp_settings['stop_JPA_bias'],JPA_bias_points),6)
     
     # Cavity settings
     cav_freq_points = exp_settings['cav_freq_points']
@@ -95,9 +100,10 @@ def pulsed_NDPA_cal(instruments, settings):
     for i in range(pump_power_points):
         pump_amp_list[i] = get_amp_comps([-150, pump_powers[i], -150], total_pump_power)
 
-    # voltage bias settings
-    pumpbias.voltage_ramp(0)
-    pumpbias.Output = 'On'
+    # JPA_bias bias settings
+    if pumpbias_enabled:
+        pumpbias.current_ramp(0)
+        pumpbias.Output = 'On'
     
     # Generator settings
     cavitygen.Freq   = cav_freqs[0]
@@ -143,10 +149,11 @@ def pulsed_NDPA_cal(instruments, settings):
     # 3. for loop pump freq
     # 4. for loop cav freq
     ###################################################
-    for vind in range(voltage_points):
-        current_voltage = voltages[vind]
-        pumpbias.voltage_ramp(voltages[vind])
-        print(f'Current voltage: {current_voltage}.')
+    for vind in range(JPA_bias_points):
+        current_JPA_bias = JPA_biass[vind]
+        if pumpbias_enabled:
+            pumpbias.current_ramp(JPA_biass[vind])
+        print(f'Current JPA_bias: {current_JPA_bias}.')
 
         tstart = time.time()
 
@@ -156,7 +163,7 @@ def pulsed_NDPA_cal(instruments, settings):
             current_pump_power = pump_powers[pind] - exp_globals['CAV_Attenuation']
             print(f'Current pump power: {current_pump_power}.')
 
-            filename = filename_template.format(voltages[vind], current_pump_power)
+            filename = filename_template.format(JPA_biass[vind], current_pump_power)
 
             # Card config
             configure_card(card, settings)
@@ -365,7 +372,7 @@ def pulsed_NDPA_cal(instruments, settings):
                 simplescan_plot(full_data, single_data, yaxis, filename, labels, identifier='', fig_num=1, vmin=-5, vmax=15)
                 plt.savefig(os.path.join(saveDir, filename+'.png'), dpi = 150)
             
-            userfuncs.SaveFull(saveDir, filename, ['full_data', 'full_data_off', 'voltages', 'pump_powers', 'current_voltage', 'current_pump_power'], 
+            userfuncs.SaveFull(saveDir, filename, ['full_data', 'full_data_off', 'JPA_biass', 'pump_powers', 'current_JPA_bias', 'current_pump_power'], 
                                locals(), expsettings=settings, instruments=instruments, saveHWsettings=True)
 
 

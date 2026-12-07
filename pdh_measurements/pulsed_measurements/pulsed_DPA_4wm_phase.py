@@ -17,8 +17,8 @@ def get_default_settings():
     settings['scanname'] = 'scanname'
     settings['meas_type'] = 'pulsed_DPA_4wm_phase'
 
-    # vbias parameters
-    settings['voltage']          = 0.4
+    # JPA bias parameters
+    settings['JPA_bias']          = 0.4
 
     # cavity parameters
     settings['carr_freq']         = 5e9
@@ -71,10 +71,12 @@ def pulsed_DPA_4wm_phase(instruments, settings):
     # Data saving and naming
     stamp    = userfuncs.timestamp()
     saveDir  = userfuncs.saveDir(settings)
-    filename_template = exp_settings['scanname'] + '{}V_C{}GHz_\u0394{}MHz_\u03B4{}MHz' + stamp
+    filename_template = exp_settings['scanname'] + '{}mA_C{}GHz_\u0394{}MHz_\u03B4{}MHz' + stamp
 
     # vbias settings
-    voltage = exp_settings['voltage']
+    JPA_bias = exp_settings['JPA_bias']
+    if JPA_bias is None:
+        JPA_bias = 0
     
     # Cavity settings
     carr_freq = exp_settings['carr_freq']
@@ -138,10 +140,11 @@ def pulsed_DPA_4wm_phase(instruments, settings):
     gamma = 6*gamma
 
 
-    # voltage bias settings
-    pumpbias.voltage_ramp(0)
-    pumpbias.Output = 'On'
-    pumpbias.voltage_ramp(voltage)
+    # JPA_bias bias settings
+    if JPA_bias is not None:
+        pumpbias.current_ramp(0)
+        pumpbias.Output = 'On'
+        pumpbias.current_ramp(JPA_bias)
     
     # Generator settings
     cavitygen.Freq   = carr_freq
@@ -178,7 +181,7 @@ def pulsed_DPA_4wm_phase(instruments, settings):
     # phase scan
     ###################################################
     tstart = time.time()
-    filename = filename_template.format(voltage, (carr_freq+del_carr)/1e9, del_sb/1e6, del_cav/1e6)
+    filename = filename_template.format(JPA_bias*1e3, (carr_freq+del_carr)/1e9, del_sb/1e6, del_cav/1e6)
     first_it = True
 
     I_full = np.zeros((power_points, phase_points))
@@ -420,7 +423,7 @@ def pulsed_DPA_4wm_phase(instruments, settings):
         simplescan_plot(full_data, single_data, yaxis, filename, labels, identifier='', fig_num=1)
         plt.savefig(os.path.join(saveDir, filename+'.png'), dpi = 150)
     
-    userfuncs.SaveFull(saveDir, filename, ['full_data', 'full_data_off', 'voltage', 'amp_list', 'freq_list', 'phase_list'], 
+    userfuncs.SaveFull(saveDir, filename, ['full_data', 'full_data_off', 'JPA_bias', 'amp_list', 'freq_list', 'phase_list'], 
                         locals(), expsettings=settings, instruments=instruments, saveHWsettings=True)
 
 
